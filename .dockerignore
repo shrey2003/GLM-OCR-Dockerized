@@ -1,0 +1,51 @@
+# VCS
+.git
+.gitignore
+.github/
+
+# Python caches / build artifacts
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.pyd
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+
+# Editor / OS junk
+.vscode/
+.DS_Store
+
+# Project outputs and large artifacts
+result/
+source/
+
+# Docs and examples not needed in runtime image
+resources/
+examples/
+README_zh.md
+agent.md
+
+# Frontend is not needed for this backend+vllm runtime image
+apps/frontend/
+
+# Local DB / runtime files
+apps/backend/tasks.db
+apps/backend/data/
+
+# Keep only what Dockerfile needs:
+# - glmocr/
+# - apps/backend/
+# - docker/entrypoint.sh
+# - pyproject.toml
+# - setup.py
+# - README.md (created anyway in image)

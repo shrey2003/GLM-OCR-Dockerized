@@ -30,8 +30,22 @@ async def submit_task(
     file: UploadFile = File(..., description="要处理的文件"),
     processing_mode: str = Form("pipeline"),
     priority: int = Form(2, description="1=低,2=正常,3=高,4=紧急"),
-    custom_url : str = Form(None, description=""),
+    custom_url: str = Form(None, description="Custom OCR service URL override"),
     output_format: str = Form("markdown"),
+    caption_images: bool = Form(
+        False,
+        description=(
+            "When true, the pipeline will generate AI text descriptions for "
+            "every image region detected in the document using the vLLM vision model."
+        ),
+    ),
+    caption_prompt: str = Form(
+        None,
+        description=(
+            "Custom prompt used when captioning image regions. "
+            "Leave blank to use the default descriptive prompt."
+        ),
+    ),
 ):
     """
     提交新任务
@@ -39,19 +53,23 @@ async def submit_task(
     - **file**: 上传文件
     - **processing_mode**: 处理模式，默认pipeline
     - **priority**: 优先级 (1=低, 2=正常, 3=高, 4=紧急)
-    - **ocr_config**: OCR配置（JSON字符串，可选）
     - **output_format**: 输出格式，默认markdown
-    - **retry_config**: 重试配置（JSON字符串，可选）
+    - **caption_images**: 是否为文档中的图像生成AI描述
+    - **caption_prompt**: 自定义图像描述提示词
     """
     try:
         # 生成document_id
         document_id = str(uuid.uuid4())
         task_id = str(uuid.uuid4())
 
-        parsed_ocr_config = None
         # 解析配置
-        if custom_url is not None :
-            parsed_ocr_config = {"custom_url":custom_url}
+        parsed_ocr_config: dict = {}
+        if custom_url is not None:
+            parsed_ocr_config["custom_url"] = custom_url
+        if caption_images:
+            parsed_ocr_config["caption_images"] = True
+        if caption_prompt:
+            parsed_ocr_config["caption_prompt"] = caption_prompt
 
         # 保存文件
         save_dir = str(Path(settings.OUTPUT_DIR) / task_id)

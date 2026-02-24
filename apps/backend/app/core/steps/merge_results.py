@@ -91,45 +91,97 @@ async def _merge_to_markdown(
     output_dir: str,
     progress_callback: Optional[Callable[[float, str], None]] = None,
 ):
-    """合并为Markdown格式"""
+    """合并为Markdown格式，图像描述（caption）与图像位置保持一致。
+
+    Markdown output uses HTML <figure>/<figcaption> so the AI-generated
+    caption sits semantically *inside* the image block, right where the
+    image appeared in the original PDF.  The JSON layout output carries an
+    explicit ``caption`` field on every image block so downstream consumers
+    can access the caption without parsing HTML.
+    """
     pages = ocr_results.get("pages", [])
 
     markdown_lines = []
-    result = {}
+    result: Dict[str, Any] = {}
     result["metadata"] = context.metadata
-    merge_res_layout = []
+    merge_res_layout: List[Dict[str, Any]] = []
+
     total_pages = len(pages)
-    for i, page in enumerate(pages):
-        # page_num = page.get("page_number", i + 1)
+    last_page_i = 0  # used for progress reporting outside the loop
+
+    for page_i, page in enumerate(pages):
+        last_page_i = page_i
         layout = page.get("layout", {}).get("blocks", [])
-        for i, block in enumerate(layout):
-            text = block.get("content", "")
+
+        for block in layout:
+            raw_content = block.get("content", "") or ""
             layout_type = block.get("layout_type", "")
+            caption: str = block.get("caption", "") or ""  # set by caption_images step
+
             if layout_type == "image":
                 img_name = block.get("image_path")
-                # 将相对路径转换为绝对路径
                 if img_name and not os.path.isabs(img_name):
                     img_name = os.path.abspath(img_name)
 
-                text = f'<div style="text-align: center;"><img src="http://localhost:8000/api/v1/tasks/file?path={img_name}" alt="Image"/></div>\n'
-            markdown_lines.append(f"{text}\n")
-            merge_res_layout.append(
-                {
-                    "block_content": text,
-                    "bbox": block.get("layout_box"),
-                    "block_id": block.get("index"),
-                    "page_index": block.get("page_index"),
-                }
-            )
+                img_src = (
+                    f"http://localhost:8000/api/v1/tasks/file?path={img_name}"
+                    if img_name
+                    else ""
+                )
+
+                # alt attribute: use the caption so screen-readers / plain-text
+                # renderers see meaningful text even without the <figcaption>.
+                alt_text = caption if caption else "Image"
+
+                if caption:
+                    # Semantic figure with inline caption — caption is placed
+                    # right at the image's position in the document.
+                    text = (
+                        f'<figure style="text-align:center;margin:1em 0;">'
+                        f'<img src="{img_src}" alt="{alt_text}" style="max-width:100%;"/>'
+                        f'<figcaption style="font-style:italic;color:#555;">'
+                        f'📷 {caption}'
+                        f'</figcaption>'
+                        f'</figure>'
+                    )
+                else:
+                    # No caption available — render a plain centred image.
+                    text = (
+                        f'<figure style="text-align:center;margin:1em 0;">'
+                        f'<img src="{img_src}" alt="{alt_text}" style="max-width:100%;"/>'
+                        f'</figure>'
+                    )
+            else:
+                text = raw_content
+
+            markdown_lines.append(f"{text}\n\n")
+
+            # JSON layout block — image blocks carry a dedicated ``caption`` field.
+            layout_block: Dict[str, Any] = {
+                "block_type": layout_type,
+                "block_content": text,
+                "bbox": block.get("layout_box"),
+                "block_id": block.get("index"),
+                "page_index": block.get("page_index"),
+            }
+            if layout_type == "image":
+                layout_block["caption"] = caption          # "" when not captioned
+                layout_block["image_path"] = block.get("image_path", "")
+
+            merge_res_layout.append(layout_block)
+
     if progress_callback:
-        progress = 100.0
-        await progress_callback(progress, f"Merging page {i + 1}/{total_pages}")
+        await progress_callback(100.0, f"Merging page {last_page_i + 1}/{total_pages}")
+
     result["full_markdown"] = "".join(markdown_lines)
     result["layout"] = merge_res_layout
-    # 写入文件
+
+    # ── Write Markdown ────────────────────────────────────────────────────────
     md_output_path = str(Path(output_dir) / "result.md")
     with open(md_output_path, "w", encoding="utf-8") as f:
         f.writelines(markdown_lines)
+
+    # ── Write JSON ────────────────────────────────────────────────────────────
     json_output_path = str(Path(output_dir) / "merged.json")
     with open(json_output_path, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)

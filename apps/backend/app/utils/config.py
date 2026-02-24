@@ -51,6 +51,23 @@ class Settings(BaseSettings):
     LOG_FORMAT: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
     environment: Literal["development", "testing", "production"] = "development"
 
+    # ── Downstream service URLs ───────────────────────────────────────────────
+    # glmocr SDK Flask server (OCR + layout pipeline)
+    # Set via  LAYOUT_OCR_URL  env var in the Docker entrypoint.
+    LAYOUT_OCR_URL: str = "http://localhost:5002/glmocr/parse"
+
+    # vLLM OpenAI-compatible base URL (used by the caption client)
+    # Set via  VLLM_BASE_URL  env var in the Docker entrypoint.
+    VLLM_BASE_URL: str = "http://localhost:8080/v1"
+
+    # Name of the model being served by vLLM
+    # Set via  VLLM_MODEL_NAME  env var in the Docker entrypoint.
+    VLLM_MODEL_NAME: str = "glm-ocr"
+
+    # GPU memory utilisation fraction forwarded from the docker run command.
+    # Not used by the Python backend itself but kept for reference / /health info.
+    GPU_MEMORY_UTILIZATION: float = 0.80
+
     class Config:
         env_file = ".env"
         case_sensitive = True

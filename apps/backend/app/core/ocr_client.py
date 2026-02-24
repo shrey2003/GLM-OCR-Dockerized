@@ -78,10 +78,12 @@ class LayoutAndOCRClient:
             service_url: 服务URL。如果为None，则从配置加载。
             timeout: 请求超时时间（秒）
         """
-        self.service_url = service_url or getattr(settings, "layout_ocr_url", None)
-        if not self.service_url:
-            # 默认配置
-            self.service_url = "http://localhost:5002/glmocr/parse"
+        # Priority: constructor arg > LAYOUT_OCR_URL setting > hardcoded default
+        self.service_url = (
+            service_url
+            or getattr(settings, "LAYOUT_OCR_URL", None)
+            or "http://localhost:5002/glmocr/parse"
+        )
 
         self.timeout = timeout
         self.async_headers = {"Content-Type": "application/json"}

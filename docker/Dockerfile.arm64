@@ -1,0 +1,112 @@
+# =============================================================================
+# GLM-OCR  ·  ARM64 (aarch64)  ·  NVIDIA CUDA Docker Image
+# =============================================================================
+#
+# Target hardware : NVIDIA DGX / GH200 / any arm64 + CUDA host
+#
+# Single-container stack (all three processes inside one image):
+#   1. vLLM          – serves zai-org/GLM-OCR via OpenAI-compat API   (:8080)
+#   2. glmocr SDK    – OCR + layout pipeline, calls vLLM internally   (:5002)
+#   3. FastAPI app   – task management + REST API (exposed)            (:8000)
+#
+# Quick start:
+#   docker run --gpus all \
+#     --name glm-ocr-arm64 \
+#     -p 8000:8000 \
+#     -e MAX_CONCURRENCY=8 \
+#     -e GPU_MEMORY_UTILIZATION=0.75 \
+#     -e HF_TOKEN=<your_token> \
+#     shrey2003/glm-ocr-dockerized:arm64
+# =============================================================================
+
+FROM nvcr.io/nvidia/cuda:12.6.3-cudnn-devel-ubuntu22.04
+
+# ── Build-time args ───────────────────────────────────────────────────────────
+ARG DEBIAN_FRONTEND=noninteractive
+
+# ── Runtime environment ───────────────────────────────────────────────────────
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    HOME=/root \
+    HF_HOME=/app/models \
+    HUGGINGFACE_HUB_VERBOSITY=warning \
+    DISPLAY=:99
+
+# ── System packages ───────────────────────────────────────────────────────────
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        software-properties-common \
+        curl wget git build-essential ca-certificates \
+    && add-apt-repository ppa:deadsnakes/ppa \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        python3.12 python3.12-dev python3.12-venv \
+        # PDF / image processing
+        poppler-utils \
+        libgomp1 libglib2.0-0 libsm6 libxext6 libxrender-dev libgl1 \
+        # LibreOffice for Word/Excel/PPT → PDF conversion
+        libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-core \
+        # Fonts (CJK + Latin)
+        fonts-dejavu fonts-liberation fonts-noto-cjk fonts-wqy-zenhei \
+    && rm -rf /var/lib/apt/lists/*
+
+# ── Python 3.12 as default ───────────────────────────────────────────────────
+RUN update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.12 1 \
+    && update-alternatives --install /usr/bin/python  python  /usr/bin/python3.12 1 \
+    && curl -sS https://bootstrap.pypa.io/get-pip.py | python3.12 \
+    && python3 -m pip install --upgrade pip setuptools wheel
+
+# ── PyTorch (CUDA 12.6, ARM64) ───────────────────────────────────────────────
+# Official PyTorch CUDA 12.6 wheels include aarch64 builds.
+RUN pip install torch torchvision torchaudio \
+    --index-url https://download.pytorch.org/whl/cu126
+
+# ── vLLM (nightly ARM64 + CUDA wheel) ────────────────────────────────────────
+# vLLM provides experimental ARM64/aarch64 nightly wheels.
+# Pin to a known-good nightly; bump as new releases stabilise.
+RUN pip install "vllm" \
+    --extra-index-url https://wheels.vllm.ai/nightly
+
+# ── HuggingFace ecosystem (required by GLM-OCR) ──────────────────────────────
+RUN pip install \
+    "transformers>=4.49.0" \
+    "accelerate>=0.26.0" \
+    "sentencepiece>=0.1.99" \
+    "huggingface_hub[cli]>=0.21.0"
+
+# ── Working directory ─────────────────────────────────────────────────────────
+WORKDIR /app
+
+# ── glmocr SDK ───────────────────────────────────────────────────────────────
+COPY glmocr/      ./glmocr/
+COPY pyproject.toml ./
+COPY setup.py     ./
+RUN touch README.md
+# Install SDK in editable mode (also installs flask, etc.)
+RUN pip install -e .
+
+# ── FastAPI backend ───────────────────────────────────────────────────────────
+COPY apps/backend/ ./backend/
+WORKDIR /app/backend
+RUN pip install -e .
+WORKDIR /app
+
+# ── Docker runtime helpers ────────────────────────────────────────────────────
+COPY docker/entrypoint.sh     /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+# Pre-create directories used at runtime
+RUN mkdir -p /app/models /app/backend/data
+
+# ── Exposed port ─────────────────────────────────────────────────────────────
+EXPOSE 8000
+
+# ── Health check ─────────────────────────────────────────────────────────────
+# Allow 10 min start-period — vLLM may download the model on first boot.
+HEALTHCHECK --interval=30s --timeout=15s --start-period=600s --retries=5 \
+    CMD curl -sf http://localhost:8000/health || exit 1
+
+# ── Entrypoint ────────────────────────────────────────────────────────────────
+ENTRYPOINT ["/entrypoint.sh"]
