@@ -21,6 +21,8 @@ cd "$SCRIPT_DIR"
 
 export OCR_SERVICE_URL="${OCR_SERVICE_URL:-http://host.docker.internal:8090/ocr}"
 export OCR_SERVICE_MODE="${OCR_SERVICE_MODE:-auto}"
+export OCR_IMAGE_PATH_PREFIX_FROM="${OCR_IMAGE_PATH_PREFIX_FROM:-/app/data}"
+export OCR_IMAGE_PATH_PREFIX_TO="${OCR_IMAGE_PATH_PREFIX_TO:-/home/ai/Ash/glm-ocr-cpu/app/data}"
 
 # 函数：构建并启动 frontend
 start_frontend() {
@@ -61,6 +63,12 @@ start_backend() {
     if [ -n "${OCR_SERVICE_MODE:-}" ]; then
         BACKEND_ENV_ARGS+=(-e "OCR_SERVICE_MODE=${OCR_SERVICE_MODE}")
     fi
+    if [ -n "${OCR_IMAGE_PATH_PREFIX_FROM:-}" ]; then
+        BACKEND_ENV_ARGS+=(-e "OCR_IMAGE_PATH_PREFIX_FROM=${OCR_IMAGE_PATH_PREFIX_FROM}")
+    fi
+    if [ -n "${OCR_IMAGE_PATH_PREFIX_TO:-}" ]; then
+        BACKEND_ENV_ARGS+=(-e "OCR_IMAGE_PATH_PREFIX_TO=${OCR_IMAGE_PATH_PREFIX_TO}")
+    fi
 
     # 启动新容器
     docker run -d \
@@ -73,6 +81,7 @@ start_backend() {
 
     echo -e "${GREEN}✓ Backend 已启动在 http://localhost:8000${NC}"
     echo -e "${YELLOW}OCR Service:${NC} ${OCR_SERVICE_URL} (${OCR_SERVICE_MODE})"
+    echo -e "${YELLOW}OCR Path Map:${NC} ${OCR_IMAGE_PATH_PREFIX_FROM} -> ${OCR_IMAGE_PATH_PREFIX_TO}"
 }
 
 # 主执行流程
@@ -86,6 +95,7 @@ echo -e "${YELLOW}Frontend:${NC} http://localhost:3000"
 echo -e "${YELLOW}Backend:${NC}  http://localhost:8000"
 echo -e "${YELLOW}API Docs:${NC} http://localhost:8000/docs"
 echo -e "${YELLOW}OCR Service:${NC} ${OCR_SERVICE_URL} (${OCR_SERVICE_MODE})"
+echo -e "${YELLOW}OCR Path Map:${NC} ${OCR_IMAGE_PATH_PREFIX_FROM} -> ${OCR_IMAGE_PATH_PREFIX_TO}"
 echo -e "\n${YELLOW}查看日志命令：${NC}"
 echo -e "  Frontend: docker logs -f glm-ocr-frontend"
 echo -e "  Backend:  docker logs -f glm-ocr-backend"

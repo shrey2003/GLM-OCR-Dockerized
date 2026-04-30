@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     OCR_REQUEST_TIMEOUT: float = 300.0
     OCR_DEFAULT_PROMPT: str = "Text Recognition:"
     OCR_MAX_NEW_TOKENS: int = 1024
+    OCR_IMAGE_PATH_PREFIX_FROM: Optional[str] = None
+    OCR_IMAGE_PATH_PREFIX_TO: Optional[str] = None
 
     # Worker配置
     RUN_WORKERS: bool = True

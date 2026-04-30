@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.ocr import router as ocr_router
 from app.api.tasks import router as tasks_router
 from app.api.system import router as system_router
 from app.core.task_manager import init_task_system, shutdown_task_system
@@ -63,6 +64,7 @@ app.add_middleware(
 )
 
 # 注册路由
+app.include_router(ocr_router)
 app.include_router(tasks_router, prefix="/api/v1")
 app.include_router(system_router, prefix="/api/v1")
 

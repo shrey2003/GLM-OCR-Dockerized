@@ -62,9 +62,32 @@ class LayoutAndOCRClient:
     def _create_layout_payload(self, image_path: str) -> Dict[str, Any]:
         return {"images": [self._encode_image_to_base64(image_path)]}
 
+    def _map_image_path_for_service(self, image_path: str) -> str:
+        prefix_from = settings.OCR_IMAGE_PATH_PREFIX_FROM
+        prefix_to = settings.OCR_IMAGE_PATH_PREFIX_TO
+
+        if not prefix_from or not prefix_to:
+            return image_path
+
+        try:
+            normalized_path = Path(image_path).resolve(strict=False)
+            normalized_from = Path(prefix_from).resolve(strict=False)
+        except Exception:
+            return image_path
+
+        path_str = normalized_path.as_posix()
+        from_str = normalized_from.as_posix().rstrip("/")
+        if path_str == from_str or path_str.startswith(f"{from_str}/"):
+            suffix = path_str[len(from_str):].lstrip("/")
+            mapped = Path(prefix_to) / suffix if suffix else Path(prefix_to)
+            return mapped.as_posix()
+
+        return image_path
+
     def _create_ocr_payload(self, image_path: str, prompt: Optional[str]) -> Dict[str, Any]:
+        service_image_path = self._map_image_path_for_service(image_path)
         return {
-            "image_path": image_path,
+            "image_path": service_image_path,
             "prompt": prompt or self.ocr_prompt,
             "max_new_tokens": self.ocr_max_new_tokens,
         }

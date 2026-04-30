@@ -130,6 +130,8 @@ TASK_TIMEOUT=3600
 # 外部 OCR 服务
 OCR_SERVICE_URL=http://127.0.0.1:8090/ocr
 OCR_SERVICE_MODE=auto
+OCR_IMAGE_PATH_PREFIX_FROM=/app/data
+OCR_IMAGE_PATH_PREFIX_TO=/home/ai/Ash/glm-ocr-cpu/app/data
 ```
 
 ### 启动服务
@@ -161,7 +163,29 @@ python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
 
 ### 接口列表
 
-#### 1. 提交任务
+#### 1. 同步 OCR（推荐）
+
+兼容历史 `/ocr/pdf` 路径，支持 PDF、Word 和图片上传。图片会作为单页处理。
+
+```bash
+curl -X POST "http://localhost:8000/ocr/pdf" \
+  -H "accept: application/json" \
+  -H "Content-Type: multipart/form-data" \
+  -F "file=@your_document.pdf" \
+  -F "custom_url=http://127.0.0.1:8090/ocr" \
+  -F "dpi=200"
+```
+
+图片也可以直接调：
+
+```bash
+curl -X POST "http://localhost:8000/ocr/image" \
+  -H "accept: application/json" \
+  -H "Content-Type: multipart/form-data" \
+  -F "file=@your_image.png"
+```
+
+#### 2. 提交任务
 
 ```bash
 curl -X POST http://localhost:8000/tasks/upload \
@@ -200,7 +224,7 @@ OCR_SERVICE_MODE=auto
 }
 ```
 
-#### 2. 查询任务状态
+#### 3. 查询任务状态
 
 ```bash
 curl http://localhost:8000/tasks/{task_id}
@@ -227,13 +251,13 @@ curl http://localhost:8000/tasks/{task_id}
 }
 ```
 
-#### 3. 列出任务
+#### 4. 列出任务
 
 ```bash
 curl "http://localhost:8000/tasks/?status=completed&limit=10"
 ```
 
-#### 4. 取消任务
+#### 5. 取消任务
 
 ```bash
 curl -X DELETE http://localhost:8000/tasks/{task_id}
