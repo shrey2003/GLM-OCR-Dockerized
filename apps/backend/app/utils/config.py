@@ -22,6 +22,13 @@ class Settings(BaseSettings):
     # 输出目录
     OUTPUT_DIR: str = "./data"
 
+    # OCR 服务配置
+    OCR_SERVICE_URL: str = "http://127.0.0.1:8090/ocr"
+    OCR_SERVICE_MODE: Literal["auto", "layout_json", "ocr_text"] = "auto"
+    OCR_REQUEST_TIMEOUT: float = 300.0
+    OCR_DEFAULT_PROMPT: str = "Text Recognition:"
+    OCR_MAX_NEW_TOKENS: int = 1024
+
     # Worker配置
     RUN_WORKERS: bool = True
     WORKER_COUNT: int = 5

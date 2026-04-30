@@ -33,6 +33,9 @@ echo -e "\n${YELLOW}检查依赖...${NC}"
 check_command python3
 check_command pnpm
 
+export OCR_SERVICE_URL="${OCR_SERVICE_URL:-http://127.0.0.1:8090/ocr}"
+export OCR_SERVICE_MODE="${OCR_SERVICE_MODE:-auto}"
+
 # 函数：启动 backend
 start_backend() {
     echo -e "\n${GREEN}[1/2] 启动 Backend...${NC}"
@@ -55,6 +58,7 @@ start_backend() {
 
     # 启动 backend
     echo -e "${GREEN}启动 Backend 服务...${NC}"
+    echo -e "${YELLOW}OCR Service:${NC} ${OCR_SERVICE_URL} (${OCR_SERVICE_MODE})"
     uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload &
     BACKEND_PID=$!
     echo $BACKEND_PID > "$SCRIPT_DIR/.backend.pid"
@@ -90,6 +94,7 @@ echo -e "${BLUE}========================================${NC}"
 echo -e "${YELLOW}Frontend:${NC} http://localhost:5173"
 echo -e "${YELLOW}Backend:${NC}  http://localhost:8000"
 echo -e "${YELLOW}API Docs:${NC} http://localhost:8000/docs"
+echo -e "${YELLOW}OCR Service:${NC} ${OCR_SERVICE_URL} (${OCR_SERVICE_MODE})"
 echo -e "\n${YELLOW}进程 ID 已保存到：${NC}"
 echo -e "  Backend:  $SCRIPT_DIR/.backend.pid"
 echo -e "  Frontend: $SCRIPT_DIR/.frontend.pid"

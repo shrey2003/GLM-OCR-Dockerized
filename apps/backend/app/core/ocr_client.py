@@ -1,11 +1,15 @@
-
-import json
-from typing import Dict, Any, Optional, List, Union
-from pathlib import Path
-import httpx
 import base64
+import json
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Union
+
+import httpx
+
 from app.utils.config import settings
 from app.utils.logger import logger
+
+
 class ServiceRequestError(Exception):
     """服务请求错误"""
 
@@ -19,87 +23,30 @@ class ServiceResponseError(Exception):
         self.status_code = status_code
         self.message = message
         super().__init__(f"HTTP {status_code}: {message}")
+
+
 class LayoutAndOCRClient:
-    """Layout分析和OCR识别服务的客户端。
+    """统一封装 layout JSON 服务和 OCR-only CPU 服务。"""
 
-    请求格式:
-        {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "image_url", "image_url": {"url": "data:image/png;base64,{image1_data}"}},
-                        {"type": "image_url", "image_url": {"url": "data:image/png;base64,{image2_data}"}},
-                        {"type": "text", "text": "<|PIPELINE_DOCUMENT_RECOGNITION|>"}
-                    ]
-                }
-            ]
-        }
+    DEFAULT_LAYOUT_PROMPT = "<|PIPELINE_DOCUMENT_RECOGNITION|>"
 
-    响应格式:
-        [
-            [
-                {
-                    "index": 0,
-                    "label": "text",
-                    "bbox_2d": [100, 200, 800, 350],
-                    "content": "这是第一段文本内容..."
-                },
-                {
-                    "index": 1,
-                    "label": "table",
-                    "bbox_2d": [150, 400, 850, 700],
-                    "content": "<td></td>..."  # 表格以html形式输出
-                },
-                {
-                    "index": 2,
-                    "label": "formula",
-                    "bbox_2d": [200, 750, 600, 850],
-                    "content": "\\[\n5 2 \\times 4\n\\]"  # 公式以LaTeX形式输出
-                },
-                {
-                    "index": 3,
-                    "label": "image",
-                    "bbox_2d": [210, 400, 5500, 630],
-                    "content": None  # 图像的content字段为None
-                }
-            ],
-            # 第二张图像的识别结果...
-        ]
-    """
-
-    # 默认的layout和OCR提示词
-    DEFAULT_PROMPT = "<|PIPELINE_DOCUMENT_RECOGNITION|>"
-
-    def __init__(self, service_url: Optional[str] = None, timeout: float = 120.0):
-        """初始化LayoutAndOCR客户端。
-
-        Args:
-            service_url: 服务URL。如果为None，则从配置加载。
-            timeout: 请求超时时间（秒）
-        """
-        self.service_url = service_url or getattr(settings, "layout_ocr_url", None)
-        if not self.service_url:
-            # 默认配置
-            self.service_url = "http://localhost:5002/glmocr/parse"
-
-        self.timeout = timeout
+    def __init__(
+        self,
+        service_url: Optional[str] = None,
+        timeout: Optional[float] = None,
+        service_mode: Optional[str] = None,
+    ):
+        self.service_url = service_url or settings.OCR_SERVICE_URL
+        self.timeout = timeout or settings.OCR_REQUEST_TIMEOUT
+        self.service_mode = service_mode or settings.OCR_SERVICE_MODE
+        self.ocr_prompt = settings.OCR_DEFAULT_PROMPT
+        self.ocr_max_new_tokens = settings.OCR_MAX_NEW_TOKENS
         self.async_headers = {"Content-Type": "application/json"}
 
     def _encode_image_to_base64(self, image_path: str) -> str:
-        """将图片文件编码为base64格式。
-
-        Args:
-            image_path: 图片文件路径
-
-        Returns:
-            base64编码的图片URL字符串
-        """
-
         with open(image_path, "rb") as image_file:
             image_data = base64.b64encode(image_file.read()).decode("utf-8")
 
-        # 获取文件扩展名以确定MIME类型
         ext = Path(image_path).suffix.lower()
         mime_type = {
             ".png": "image/png",
@@ -112,42 +59,139 @@ class LayoutAndOCRClient:
 
         return f"data:{mime_type};base64,{image_data}"
 
-    def _create_multi_image_payload(
+    def _create_layout_payload(self, image_path: str) -> Dict[str, Any]:
+        return {"images": [self._encode_image_to_base64(image_path)]}
+
+    def _create_ocr_payload(self, image_path: str, prompt: Optional[str]) -> Dict[str, Any]:
+        return {
+            "image_path": image_path,
+            "prompt": prompt or self.ocr_prompt,
+            "max_new_tokens": self.ocr_max_new_tokens,
+        }
+
+    def _resolve_mode(self, url: str) -> str:
+        if self.service_mode != "auto":
+            return self.service_mode
+
+        normalized_url = url.rstrip("/").lower()
+        if normalized_url.endswith("/ocr"):
+            return "ocr_text"
+        if normalized_url.endswith("/glmocr/parse"):
+            return "layout_json"
+        return "auto"
+
+    def _clean_ocr_text(self, content: str) -> str:
+        cleaned = content.replace("\r", "").strip()
+        cleaned = re.sub(r"^(?:<\|[^>]+\|>\s*)+", "", cleaned)
+        cleaned = re.sub(r"(?:\s*<\|[^>]+\|>)+$", "", cleaned)
+        return cleaned.strip()
+
+    def _extract_error_message(self, response: httpx.Response) -> str:
+        try:
+            payload = response.json()
+        except Exception:
+            payload = response.text
+
+        if isinstance(payload, dict):
+            detail = payload.get("detail")
+            if isinstance(detail, str) and detail:
+                return detail
+            error = payload.get("error")
+            if isinstance(error, dict):
+                message = error.get("message")
+                if isinstance(message, str) and message:
+                    return message
+            return json.dumps(payload, ensure_ascii=False)
+        if isinstance(payload, str) and payload:
+            return payload
+        return f"Service returned status code {response.status_code}"
+
+    def _normalize_layout_result(self, payload: Any) -> List[List[Dict[str, Any]]]:
+        content = payload.get("json_result") if isinstance(payload, dict) else payload
+        if isinstance(content, str):
+            content = json.loads(content)
+        if not isinstance(content, list):
+            raise ValueError("响应格式错误：期望返回列表")
+
+        for img_result in content:
+            if not isinstance(img_result, list):
+                continue
+            for block in img_result:
+                if not isinstance(block, dict):
+                    continue
+                block.setdefault("index", 0)
+                block.setdefault("label", "text")
+                block.setdefault("bbox_2d", [0, 0, 0, 0])
+
+        return content
+
+    async def _post_json(self, url: str, payload: Dict[str, Any]) -> httpx.Response:
+        try:
+            async with httpx.AsyncClient(
+                headers=self.async_headers,
+                timeout=self.timeout,
+                verify=False,
+            ) as client:
+                return await client.post(url, json=payload)
+        except httpx.RequestError as exc:
+            error_msg = f"Failed to make request to service: {exc}"
+            logger.error(error_msg)
+            raise ServiceRequestError(error_msg) from exc
+
+    async def _process_with_layout_service(self, image_path: str, url: str) -> List[Dict[str, Any]]:
+        response = await self._post_json(url, self._create_layout_payload(image_path))
+        if response.status_code != 200:
+            error_msg = self._extract_error_message(response)
+            logger.error(f"Layout service error: {error_msg}")
+            raise ServiceResponseError(response.status_code, error_msg)
+
+        try:
+            result = response.json()
+            all_results = self._normalize_layout_result(result)
+        except (ValueError, KeyError, json.JSONDecodeError) as exc:
+            error_msg = f"Failed to parse layout service response: {exc}"
+            logger.error(error_msg)
+            raise ServiceRequestError(error_msg) from exc
+
+        total_blocks = sum(len(img) for img in all_results)
+        logger.info(f"Layout service returned {total_blocks} blocks for {image_path}")
+        return all_results[0] if all_results else []
+
+    async def _process_with_ocr_service(
         self,
-        image_paths: List[str]
-    ) -> Dict[str, Any]:
-        """创建多图片识别的请求载荷。
+        image_path: str,
+        url: str,
+        prompt: Optional[str],
+    ) -> List[Dict[str, Any]]:
+        response = await self._post_json(
+            url,
+            self._create_ocr_payload(image_path, prompt),
+        )
+        if response.status_code != 200:
+            error_msg = self._extract_error_message(response)
+            logger.error(f"OCR service error: {error_msg}")
+            raise ServiceResponseError(response.status_code, error_msg)
 
-        Args:
-            image_paths: 图片文件路径列表
+        try:
+            result = response.json()
+        except json.JSONDecodeError as exc:
+            error_msg = f"Failed to parse OCR service response: {exc}"
+            logger.error(error_msg)
+            raise ServiceRequestError(error_msg) from exc
 
-        Returns:
-            请求载荷字典
-        """
-        if not image_paths:
-            raise ValueError("至少需要一张图片")
+        output_text = result.get("output_text") or result.get("text")
+        if not isinstance(output_text, str):
+            raise ServiceRequestError("OCR service response missing output_text")
 
-        # 添加所有图片
-        image_base64_list = []
-        for image_path in image_paths:
-            image_base64 = self._encode_image_to_base64(image_path)
-            image_base64_list.append(image_base64)
-
-        return {"images": image_base64_list}
-
-    def _create_single_image_payload(
-        self,
-        image_path: str
-    ) -> Dict[str, Any]:
-        """创建单图片识别的请求载荷。
-
-        Args:
-            image_path: 图片文件路径
-
-        Returns:
-            请求载荷字典
-        """
-        return self._create_multi_image_payload([image_path])
+        cleaned_text = self._clean_ocr_text(output_text)
+        return [
+            {
+                "index": 0,
+                "label": "text",
+                "bbox_2d": None,
+                "content": cleaned_text,
+            }
+        ]
 
     async def process_images(
         self,
@@ -155,132 +199,15 @@ class LayoutAndOCRClient:
         prompt: Optional[str] = None,
         custom_url: Optional[str] = None,
     ) -> List[List[Dict[str, Any]]]:
-        """处理一张或多张图片，返回layout和OCR结果。
-
-        Args:
-            image_paths: 单个图片路径或图片路径列表
-            prompt: 自定义提示词
-            custom_url: 自定义服务URL，会覆盖初始化时的URL
-
-        Returns:
-            识别结果列表，每个元素对应一张图片的结果：
-            [
-                [
-                    {
-                        "index": 0,
-                        "label": "text",
-                        "bbox_2d": [100, 200, 800, 350],
-                        "content": "文本内容"
-                    },
-                    ...
-                ],
-                # 第二张图片的结果...
-            ]
-
-        Raises:
-            ServiceRequestError: 如果请求失败
-            ServiceResponseError: 如果服务返回错误响应
-        """
         url = custom_url if custom_url is not None else self.service_url
-        # 统一处理为列表
         if isinstance(image_paths, str):
             image_paths = [image_paths]
 
-        logger.info(
-            f"Processing {len(image_paths)} images with layout and OCR,url is:{url}"
-        )
-
-        # 创建请求载荷
-        payload = self._create_multi_image_payload(image_paths)
-
-        try:
-            async with httpx.AsyncClient(
-                headers=self.async_headers, timeout=self.timeout, verify=False
-            ) as client:
-                response = await client.post(url, json=payload)
-
-                if response.status_code == 200:
-                    result = response.json()
-
-                    # 提取内容
-                    if "json_result" in result and len(result["json_result"]) > 0:
-                        content = result["json_result"]
-
-                        # 解析JSON结果
-                        try:
-                            # 检查 content 的类型，如果已经是列表则直接使用
-                            if isinstance(content, list):
-                                all_results = content
-                            else:
-                                all_results = json.loads(content)
-                                
-                            # 验证返回格式
-                            if not isinstance(all_results, list):
-                                raise ValueError("响应格式错误：期望返回列表")
-
-                            # 验证每张图片的结果
-                            for img_idx, img_result in enumerate(all_results):
-                                if not isinstance(img_result, list):
-                                    logger.warning(
-                                        f"图片 {img_idx} 的结果格式错误，期望列表"
-                                    )
-                                    continue
-
-                                # 验证每个block的格式
-                                for block in img_result:
-                                    if not isinstance(block, dict):
-                                        continue
-                                    # 确保必需字段存在
-                                    if "index" not in block:
-                                        block["index"] = 0
-                                    if "label" not in block:
-                                        block["label"] = "text"
-                                    if "bbox_2d" not in block:
-                                        block["bbox_2d"] = [0, 0, 0, 0]
-                                    # content字段可能为None（如图像）
-
-                            total_blocks = sum(len(img) for img in all_results)
-                            logger.info(
-                                f"Successfully processed {len(image_paths)} images, "
-                                f"found {total_blocks} blocks total"
-                            )
-
-                            return all_results
-
-                        except json.JSONDecodeError as e:
-                            error_msg = f"Failed to parse response JSON: {str(e)}"
-                            logger.error(f"Response content: {content[:500]}...")
-                            raise ServiceRequestError(error_msg)
-                    else:
-                        error_msg = "Response missing 'choices' field"
-                        logger.error(f"Response: {result}")
-                        raise ServiceResponseError(response.status_code, error_msg)
-
-                else:
-                    error_msg = f"Service returned status code {response.status_code}"
-                    try:
-                        error_detail = response.json()
-                        if isinstance(error_detail, dict):
-                            error_detail = error_detail.get("error", {}).get(
-                                "message", ""
-                            )
-                        elif isinstance(error_detail, str):
-                            error_detail = error_detail
-                        if error_detail:
-                            error_msg += f": {error_detail}"
-                    except Exception:
-                        pass
-                    logger.error(f"Service error: {error_msg}")
-                    raise ServiceResponseError(response.status_code, error_msg)
-
-        except httpx.RequestError as e:
-            error_msg = f"Failed to make request to service: {str(e)}"
-            logger.error(error_msg)
-            raise ServiceRequestError(error_msg)
-        except (KeyError, ValueError) as e:
-            error_msg = f"Failed to parse service response: {str(e)}"
-            logger.error(error_msg)
-            raise ServiceRequestError(error_msg)
+        logger.info(f"Processing {len(image_paths)} images with OCR service url={url}")
+        results: List[List[Dict[str, Any]]] = []
+        for image_path in image_paths:
+            results.append(await self.process_single_image(image_path, prompt, url))
+        return results
 
     async def process_single_image(
         self,
@@ -288,15 +215,20 @@ class LayoutAndOCRClient:
         prompt: Optional[str] = None,
         custom_url: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """处理单张图片，返回layout和OCR结果。
+        url = custom_url if custom_url is not None else self.service_url
+        mode = self._resolve_mode(url)
 
-        Args:
-            image_path: 图片文件路径
-            prompt: 自定义提示词
-            custom_url: 自定义服务URL
+        if mode == "layout_json":
+            return await self._process_with_layout_service(image_path, url)
+        if mode == "ocr_text":
+            return await self._process_with_ocr_service(image_path, url, prompt)
 
-        Returns:
-            单张图片的识别结果列表
-        """
-        results = await self.process_images(image_path, prompt, custom_url)
-        return results[0] if results else []
+        try:
+            return await self._process_with_ocr_service(image_path, url, prompt)
+        except (ServiceRequestError, ServiceResponseError) as first_error:
+            logger.warning(
+                "OCR-only request failed for %s, falling back to layout JSON mode: %s",
+                image_path,
+                first_error,
+            )
+            return await self._process_with_layout_service(image_path, url)

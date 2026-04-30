@@ -19,6 +19,9 @@ echo -e "${BLUE}========================================${NC}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+export OCR_SERVICE_URL="${OCR_SERVICE_URL:-http://host.docker.internal:8090/ocr}"
+export OCR_SERVICE_MODE="${OCR_SERVICE_MODE:-auto}"
+
 # 函数：构建并启动 frontend
 start_frontend() {
     echo -e "\n${GREEN}[1/4] 构建 Frontend Docker 镜像...${NC}"
@@ -51,14 +54,25 @@ start_backend() {
     docker stop glm-ocr-backend 2>/dev/null || true
     docker rm glm-ocr-backend 2>/dev/null || true
 
+    BACKEND_ENV_ARGS=()
+    if [ -n "${OCR_SERVICE_URL:-}" ]; then
+        BACKEND_ENV_ARGS+=(-e "OCR_SERVICE_URL=${OCR_SERVICE_URL}")
+    fi
+    if [ -n "${OCR_SERVICE_MODE:-}" ]; then
+        BACKEND_ENV_ARGS+=(-e "OCR_SERVICE_MODE=${OCR_SERVICE_MODE}")
+    fi
+
     # 启动新容器
     docker run -d \
         --name glm-ocr-backend \
         -p 8000:8000 \
         --restart unless-stopped \
+        --add-host host.docker.internal:host-gateway \
+        "${BACKEND_ENV_ARGS[@]}" \
         glm-ocr-backend:latest
 
     echo -e "${GREEN}✓ Backend 已启动在 http://localhost:8000${NC}"
+    echo -e "${YELLOW}OCR Service:${NC} ${OCR_SERVICE_URL} (${OCR_SERVICE_MODE})"
 }
 
 # 主执行流程
@@ -71,6 +85,7 @@ echo -e "${BLUE}========================================${NC}"
 echo -e "${YELLOW}Frontend:${NC} http://localhost:3000"
 echo -e "${YELLOW}Backend:${NC}  http://localhost:8000"
 echo -e "${YELLOW}API Docs:${NC} http://localhost:8000/docs"
+echo -e "${YELLOW}OCR Service:${NC} ${OCR_SERVICE_URL} (${OCR_SERVICE_MODE})"
 echo -e "\n${YELLOW}查看日志命令：${NC}"
 echo -e "  Frontend: docker logs -f glm-ocr-frontend"
 echo -e "  Backend:  docker logs -f glm-ocr-backend"

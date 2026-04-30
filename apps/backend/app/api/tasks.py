@@ -30,7 +30,7 @@ async def submit_task(
     file: UploadFile = File(..., description="要处理的文件"),
     processing_mode: str = Form("pipeline"),
     priority: int = Form(2, description="1=低,2=正常,3=高,4=紧急"),
-    custom_url : str = Form(None, description=""),
+    custom_url: str = Form(None, description="覆盖默认 OCR 服务地址"),
     output_format: str = Form("markdown"),
 ):
     """
@@ -50,8 +50,8 @@ async def submit_task(
 
         parsed_ocr_config = None
         # 解析配置
-        if custom_url is not None :
-            parsed_ocr_config = {"custom_url":custom_url}
+        if custom_url is not None:
+            parsed_ocr_config = {"custom_url": custom_url}
 
         # 保存文件
         save_dir = str(Path(settings.OUTPUT_DIR) / task_id)

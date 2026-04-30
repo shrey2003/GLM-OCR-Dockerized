@@ -3,14 +3,12 @@
 """
 
 import json
-from typing import Dict, Any, Optional, Callable, List, Union
+from typing import Any, Callable, Dict, List, Optional
 from pathlib import Path
+
 from app.core.ocr_client import LayoutAndOCRClient
-import httpx
-import base64
 import os
 from app.core.flows.base import ProcessingContext
-from app.utils.config import settings
 from app.utils.image_processer import crop_image_by_bbox_to_path, vlm_bbox_convert
 from app.utils.logger import logger
 
@@ -110,11 +108,22 @@ async def _call_ocr_service(
 
     if progress_callback:
         await progress_callback(0.0, f"Initializing OCR service for {page_count} pages")
+
+    def normalize_layout_box(block_bbox: Any) -> List[int]:
+        if isinstance(block_bbox, list) and len(block_bbox) == 4:
+            numeric_box = [int(round(float(value))) for value in block_bbox]
+            if page_width > 0 and page_height > 0 and max(numeric_box) <= 1000:
+                return vlm_bbox_convert(numeric_box, page_width, page_height)
+            return numeric_box
+        if page_width > 0 and page_height > 0:
+            return [0, 0, page_width, page_height]
+        return [0, 0, 0, 0]
+
     custom_url = config.get("custom_url", None)
     cli = LayoutAndOCRClient()
     pages_result = []
-    page_width = page_size.get("width")
-    page_height = page_size.get("height")
+    page_width = int((page_size or {}).get("width") or 0)
+    page_height = int((page_size or {}).get("height") or 0)
     block_idx = 1
     ref_image_paths = []
     for i, image_file in enumerate(image_files):
@@ -131,11 +140,11 @@ async def _call_ocr_service(
             block_bbox = block.get("bbox_2d", [0, 0, 0, 0])
             block_content = block.get("content", None)
             block_index = block_idx
-            normalized_box = vlm_bbox_convert(block_bbox, page_width, page_height)
+            normalized_box = normalize_layout_box(block_bbox)
 
             # 如果 label 为 image，则裁剪图片并添加到 image_path 字段
             image_path_field = None
-            if block_label == "image":
+            if block_label == "image" and normalized_box != [0, 0, 0, 0]:
                 try:
                     # 生成分割文件名
                     split_filename = f"split_{page_num}_{block_idx:04d}.png"
@@ -189,4 +198,3 @@ async def _call_ocr_service(
         logger.error(f"Failed to save OCR results: {e}")
 
     return ocr_result_data
-

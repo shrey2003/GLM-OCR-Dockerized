@@ -126,6 +126,10 @@ OUTPUT_DIR=./data
 # Worker 配置
 WORKER_COUNT=5
 TASK_TIMEOUT=3600
+
+# 外部 OCR 服务
+OCR_SERVICE_URL=http://127.0.0.1:8090/ocr
+OCR_SERVICE_MODE=auto
 ```
 
 ### 启动服务
@@ -166,6 +170,19 @@ curl -X POST http://localhost:8000/tasks/upload \
   -F "priority=2" \
   -F "custom_url=http://your-ocr-service"
 ```
+
+如果你要接入已经单独跑起来的 CPU GLM-OCR 服务，推荐直接使用默认配置：
+
+```bash
+OCR_SERVICE_URL=http://127.0.0.1:8090/ocr
+OCR_SERVICE_MODE=auto
+```
+
+说明：
+
+- `ocr_text` CPU 服务返回的是纯文本，不含版面块信息；后端会自动包装成单块结果，前端和任务接口不需要改。
+- 这种模式要求 backend 和 CPU OCR 服务看到的是同一份文件路径，因为请求里传的是本地 `image_path`。
+- 如果 backend 跑在 Docker 里，`OCR_SERVICE_URL` 需要改成容器能访问到的地址，例如 `http://host.docker.internal:8090/ocr`，并且图片目录也必须对 CPU 服务可见。
 
 **响应示例：**
 ```json
